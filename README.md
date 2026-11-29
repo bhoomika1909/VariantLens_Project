@@ -40,10 +40,14 @@ it comes out.
 | `variantlens/splits.py` | Position-based and leave-one-protein-out splits |
 | `variantlens/contract.py` | `score_mutation()` — fake for now, real model later |
 | `variantlens/mutations.py` | Parsing of mutation strings such as `R175H` |
+| `variantlens/evaluation.py` | Spearman, ROC-AUC, in-protein vs cross-protein gap |
+| `variantlens/crossval.py` | Runs any method across the shared folds, pools predictions |
+| `variantlens/baselines.py` | One-hot and frozen-embedding features, ridge / GBM, BLOSUM62 |
+| `variantlens/tracking.py` | MLflow logging, one field shape for every run |
 | `scripts/make_splits.py` | Generates `splits.csv`; run once after notebook 01 |
-| `tests/` | Tests for the splits (`python tests/test_splits.py`) |
+| `tests/` | 26 tests (`python tests/test_splits.py`, `tests/test_evaluation.py`) |
 | `notebooks/01_data_setup.ipynb` | Download and explore ProteinGym data |
-| `notebooks/02_zero_shot.ipynb` | Zero-shot ESM-2 scores (coming) |
+| `notebooks/02_zero_shot.ipynb` | Zero-shot ESM-2 scores |
 | `notebooks/03_baselines.ipynb` | One-hot and frozen-embedding baselines (coming) |
 | `notebooks/04_lora.ipynb` | LoRA fine-tuning of ESM-2 (coming) |
 | `notebooks/05_evaluation.ipynb` | Model comparison (coming) |
