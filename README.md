@@ -44,11 +44,13 @@ it comes out.
 | `variantlens/crossval.py` | Runs any method across the shared folds, pools predictions |
 | `variantlens/baselines.py` | One-hot and frozen-embedding features, ridge / GBM, BLOSUM62 |
 | `variantlens/tracking.py` | MLflow logging, one field shape for every run |
+| `variantlens/embeddings.py` | Frozen ESM-2 feature extraction, cached to Drive |
 | `scripts/make_splits.py` | Generates `splits.csv`; run once after notebook 01 |
-| `tests/` | 26 tests (`python tests/test_splits.py`, `tests/test_evaluation.py`) |
+| `scripts/check_data.py` | Validates the prepared data before anything trains on it |
+| `tests/` | 36 tests; run each with `python tests/<file>.py` |
 | `notebooks/01_data_setup.ipynb` | Download and explore ProteinGym data |
 | `notebooks/02_zero_shot.ipynb` | Zero-shot ESM-2 scores |
-| `notebooks/03_baselines.ipynb` | One-hot and frozen-embedding baselines (coming) |
+| `notebooks/03_baselines.ipynb` | One-hot and frozen-embedding baselines |
 | `notebooks/04_lora.ipynb` | LoRA fine-tuning of ESM-2 (coming) |
 | `notebooks/05_evaluation.ipynb` | Model comparison (coming) |
 | `app/` | Streamlit app (coming) |

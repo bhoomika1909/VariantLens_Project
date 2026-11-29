@@ -104,11 +104,20 @@ def load_esm(
         resolved = str(next(model.parameters()).device)
     else:
         resolved = pick_device(device)
-        model = cls.from_pretrained(repo).to(resolved)
+        model = cls.from_pretrained(repo, **_extra_kwargs(head)).to(resolved)
 
     if eval_mode:
         model.eval()
     return tokenizer, model, resolved
+
+
+def _extra_kwargs(head: str) -> dict:
+    """EsmModel otherwise adds a randomly initialised pooler and warns about it.
+
+    We only ever read `last_hidden_state`, so the pooler is dead weight, and
+    the warning reads as though something is wrong with the checkpoint.
+    """
+    return {"add_pooling_layer": False} if head == "encoder" else {}
 
 
 def wild_type_from_assay(df) -> str:
