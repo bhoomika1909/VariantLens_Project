@@ -221,3 +221,37 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# ---------------------------------------------------------------
+# VariantLens
+# ---------------------------------------------------------------
+# ProteinGym archives and extracted data. The DMS zip is ~1 GB unzipped;
+# a single accidental commit is painful to undo, so keep these broad.
+*.zip
+data/
+DMS_ProteinGym_substitutions/
+clinical_ProteinGym_substitutions/
+DMS_substitutions.csv
+dms_selected.csv
+clinical_selected.csv
+selected_experiments.csv
+splits.csv
+
+# Model checkpoints, LoRA adapters and cached embeddings
+*.pt
+*.pth
+*.bin
+*.safetensors
+*.npy
+*.npz
+checkpoints/
+adapters/
+embeddings_cache/
+
+# MLflow
+mlruns/
+mlartifacts/
+mlflow.db
+
+# macOS
+.DS_Store
