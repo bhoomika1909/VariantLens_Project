@@ -1,0 +1,22 @@
+{
+ "args": {
+  "data": "data",
+  "mode": "protein",
+  "fold": 0,
+  "holdout": "P53_HUMAN",
+  "rank": 8,
+  "lr": 0.0001,
+  "epochs": 3,
+  "bs": 4,
+  "accum": 8,
+  "patience": 2,
+  "seed": 0,
+  "out": "/content/drive/MyDrive/VariantLens/runs/lopo_P53",
+  "dry_run": false
+ },
+ "best_val": 0.534863243002198,
+ "test": {
+  "P53_HUMAN": 0.3468344095145381,
+  "pooled": 0.3468344095145381
+ }
+}
