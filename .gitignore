@@ -255,3 +255,6 @@ mlflow.db
 
 # macOS
 .DS_Store
+
+# Prompt log kept locally, not in the repository.
+PROMPTS.md
