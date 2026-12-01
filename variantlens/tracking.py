@@ -57,9 +57,19 @@ def setup(data_dir: str | Path = DEFAULT_DIR, experiment: str = EXPERIMENT):
         print(f"mlflow not installed; runs will append to {data_dir / 'runs.csv'}")
         return None
 
-    uri = f"file:{data_dir / 'mlruns'}"
-    mlflow.set_tracking_uri(uri)
-    mlflow.set_experiment(experiment)
+    # MLflow 3 refuses a plain `file:` store ("maintenance mode") and tells you
+    # to use a database backend, so we ask for SQLite in the same folder. One
+    # file, no server, and it still works on older MLflow.
+    uri = f"sqlite:///{data_dir / 'mlflow.db'}"
+    try:
+        mlflow.set_tracking_uri(uri)
+        mlflow.set_experiment(experiment)
+    except Exception as e:  # noqa: BLE001 - any backend failure falls back to CSV
+        _state["mlflow"] = None
+        print(f"mlflow unavailable ({type(e).__name__}); "
+              f"runs will append to {data_dir / 'runs.csv'}")
+        return None
+
     _state["mlflow"] = mlflow
     print(f"mlflow tracking at {uri}, experiment {experiment!r}")
     return mlflow
