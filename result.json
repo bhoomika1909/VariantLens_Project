@@ -1,0 +1,22 @@
+{
+ "args": {
+  "data": "data",
+  "mode": "protein",
+  "fold": 0,
+  "holdout": "PTEN_HUMAN",
+  "rank": 8,
+  "lr": 0.0001,
+  "epochs": 3,
+  "bs": 4,
+  "accum": 8,
+  "patience": 2,
+  "seed": 0,
+  "out": "/content/drive/MyDrive/VariantLens/runs/lopo_PTEN",
+  "dry_run": false
+ },
+ "best_val": 0.6016304558690856,
+ "test": {
+  "PTEN_HUMAN": 0.45497898911883455,
+  "pooled": 0.45497898911883455
+ }
+}
