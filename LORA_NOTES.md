@@ -31,6 +31,13 @@ Spearman against the z-scored DMS scores. Single runs, no confidence intervals b
 
 N=0 is the cross-protein model with no TP53 labels. Different folds are not comparable: the 0.347 above uses all of TP53, the curve uses fold 0 only.
 
+**Held-out PTEN (trained on TP53 + MSH2, tested on all PTEN variants):** 0.455. Best validation Spearman 0.602.
+
+## App adapter (final_all/)
+Trained on all three proteins, 1 epoch, 256-residue windows (--max_res 256), run on a MacBook Air (mps).
+Validation Spearman 0.562 on position fold 0, which is not a held-out score.
+score_mutation() must crop to 256 residues around the mutation (make_window with MAX_RES = 256), as in training.
+
 ## Caveats
 - The 50-step and 200-step columns are different adaptation budgets. Report them as separate curves, not one.
 - The 200-step setting was chosen after seeing the 50-step results, and there is no validation set at these N. Treat it as a fixed budget, not a tuned one.
