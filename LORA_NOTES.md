@@ -38,6 +38,8 @@ Trained on all three proteins, 1 epoch, 256-residue windows (--max_res 256), run
 Validation Spearman 0.562 on position fold 0, which is not a held-out score.
 score_mutation() must crop to 256 residues around the mutation (make_window with MAX_RES = 256), as in training.
 
+**MC-dropout uncertainty (held-out TP53, fold 0, 10 passes):** mean SD 0.056. Spearman(SD, absolute error) -0.06; Spearman(SD, rank error) -0.04 (p = 0.09). No trend across uncertainty bins. Not usable as a confidence interval, so the app should not show one.
+
 ## Caveats
 - The 50-step and 200-step columns are different adaptation budgets. Report them as separate curves, not one.
 - The 200-step setting was chosen after seeing the 50-step results, and there is no validation set at these N. Treat it as a fixed budget, not a tuned one.
