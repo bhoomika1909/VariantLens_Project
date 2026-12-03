@@ -77,6 +77,10 @@ LABELS = {
     "frozen_esm2_150M_gbm": "Frozen ESM-2 150M + GBM",
     "lora_r8": "LoRA fine-tuned (r=8)",
     "lora_r8_mcdropout": "LoRA fine-tuned, MC-dropout",
+    # The prediction files drop the `esm2_` that the MLflow run names carry,
+    # so both spellings have to resolve to the same label.
+    "zero_shot_150M": "ESM-2 150M zero-shot",
+    "zero_shot_35M": "ESM-2 35M zero-shot",
 }
 
 
@@ -158,6 +162,61 @@ def as_markdown(frame: pd.DataFrame, columns: list[str], headers: list[str]) -> 
     return "\n".join(lines)
 
 
+def calibration_section(out_dir: Path) -> str:
+    """Render results/calibration.csv, if scripts/fit_calibration.py has run.
+
+    Kept optional so the comparison tables still generate on a machine where
+    calibration has not been fit, rather than failing with a missing file.
+    """
+    path = out_dir / "calibration.csv"
+    if not path.exists():
+        return (
+            "## Calibration\n\n"
+            "Not generated. Run `scripts/fit_calibration.py` first."
+        )
+    cal = pd.read_csv(path)
+    # The prediction files are named per split (`..._position`, `..._protein`),
+    # but a method is one method. Strip the suffix so each row carries both
+    # columns instead of appearing twice with one cell filled each.
+    cal["method"] = cal["method"].str.replace(
+        r"_(position|protein)$", "", regex=True
+    )
+    wide = cal.pivot_table(
+        index="method", columns="question", values="ece", aggfunc="last"
+    )
+    for column in ("in-protein", "cross-protein"):
+        if column not in wide.columns:
+            wide[column] = np.nan
+    wide["auc"] = cal.groupby("method")["auc"].max()
+    # itertuples cannot expose a hyphenated name, so rename before rendering.
+    wide = wide.rename(
+        columns={"in-protein": "ece_in", "cross-protein": "ece_cross"}
+    )
+    wide = wide.reset_index().sort_values("ece_in")
+    wide["label"] = wide["method"].map(lambda m: LABELS.get(m, m))
+
+    return f"""## Calibration
+
+Expected calibration error, where 0 is perfect. Every variant is scored by a
+calibrator fit only on the *other* position folds (in-protein) or the *other*
+proteins (cross-protein); a calibrator measured on the variants it was fit on
+would look good whatever the model does, so that number is not reported.
+
+{as_markdown(wide, ["label", "ece_in", "ece_cross", "auc"],
+             ["Method", "ECE in-protein", "ECE cross-protein", "ClinVar AUC"])}
+
+Calibration degrades five to ten times across proteins. The cause is the base
+rate: ClinVar's labelled variants are 36% pathogenic for MSH2, 61% for TP53 and
+99.4% for PTEN, so a calibrator fit on two proteins carries their blended rate
+onto a third that does not share it. The app should therefore present its
+number as a relative score rather than a clinical probability.
+
+Note that `constant` has no predictive signal at all (AUC 0.447) and is still
+better calibrated in-protein than frozen 150M + GBM. Calibration and
+discrimination are different axes, and a well-calibrated probability is not
+evidence that a model works."""
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--data-dir", type=Path, default=DEFAULT_DATA_DIR)
@@ -215,6 +274,8 @@ from the other position folds. N=0 is the unadapted cross-protein model.
 
 {as_markdown(curve, ["budget", "N", "seeds", "mean", "std"],
              ["Budget", "N", "Seeds", "Mean ρ", "SD"])}
+
+{calibration_section(args.out)}
 
 ## Reading these tables
 

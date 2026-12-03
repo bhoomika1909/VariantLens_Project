@@ -1,0 +1,7 @@
+{
+ "slope": 2.3210834951990806,
+ "intercept": 0.47609766198231007,
+ "n_fit": 717,
+ "n_pathogenic": 429,
+ "convention": "P(pathogenic) = sigmoid(slope * (-score) + intercept)"
+}

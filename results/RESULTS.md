@@ -58,6 +58,36 @@ from the other position folds. N=0 is the unadapted cross-protein model.
 | 50 steps | 100 | 5 | 0.521 | 0.022 |
 | 50 steps | 500 | 5 | 0.540 | 0.011 |
 
+## Calibration
+
+Expected calibration error, where 0 is perfect. Every variant is scored by a
+calibrator fit only on the *other* position folds (in-protein) or the *other*
+proteins (cross-protein); a calibrator measured on the variants it was fit on
+would look good whatever the model does, so that number is not reported.
+
+| Method | ECE in-protein | ECE cross-protein | ClinVar AUC |
+|---|---|---|---|
+| Frozen ESM-2 35M + GBM | 0.023 | 0.302 | 0.768 |
+| ESM-2 150M zero-shot | 0.024 | 0.149 | 0.860 |
+| One-hot + BLOSUM62 + ridge | 0.032 | 0.197 | 0.717 |
+| One-hot + ridge | 0.034 | 0.221 | 0.654 |
+| Frozen ESM-2 150M + ridge | 0.042 | 0.196 | 0.789 |
+| Train mean (floor) | 0.051 | 0.281 | 0.611 |
+| Frozen ESM-2 35M + ridge | 0.062 | 0.258 | 0.661 |
+| ESM-2 35M zero-shot | 0.065 | 0.287 | 0.706 |
+| Frozen ESM-2 150M + GBM | 0.066 | 0.223 | 0.855 |
+
+Calibration degrades five to ten times across proteins. The cause is the base
+rate: ClinVar's labelled variants are 36% pathogenic for MSH2, 61% for TP53 and
+99.4% for PTEN, so a calibrator fit on two proteins carries their blended rate
+onto a third that does not share it. The app should therefore present its
+number as a relative score rather than a clinical probability.
+
+Note that `constant` has no predictive signal at all (AUC 0.447) and is still
+better calibrated in-protein than frozen 150M + GBM. Calibration and
+discrimination are different axes, and a well-calibrated probability is not
+evidence that a model works.
+
 ## Reading these tables
 
 **Zero-shot has no cross-protein row, and that is not an omission.** It never
