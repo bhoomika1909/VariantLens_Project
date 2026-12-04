@@ -45,9 +45,10 @@ it comes out.
 | `variantlens/baselines.py` | One-hot and frozen-embedding features, ridge / GBM, BLOSUM62 |
 | `variantlens/tracking.py` | MLflow logging, one field shape for every run |
 | `variantlens/embeddings.py` | Frozen ESM-2 feature extraction, cached to Drive |
+| `variantlens/conservation.py` | Conservation and log-odds features from ProteinGym's alignments |
 | `scripts/make_splits.py` | Generates `splits.csv`; run once after notebook 01 |
 | `scripts/check_data.py` | Validates the prepared data before anything trains on it |
-| `tests/` | 36 tests; run each with `python tests/<file>.py` |
+| `tests/` | 53 tests; run each with `python tests/<file>.py` |
 | `notebooks/01_data_setup.ipynb` | Download and explore ProteinGym data |
 | `notebooks/02_zero_shot.ipynb` | Zero-shot ESM-2 scores |
 | `notebooks/03_baselines.ipynb` | One-hot and frozen-embedding baselines |
@@ -80,5 +81,22 @@ train, test = splits.position_fold(dms, s, fold=0)
 
 Locally, `pip install -r requirements.txt` (bitsandbytes is CUDA-only and is
 left commented out there; Track B installs it in Colab).
+
+### Conservation features
+
+The conservation ablation reads the alignments ProteinGym ships for each
+assay. `fetch_msas.py` pulls only our three out of the 1.5 GB archive, then the
+ablation builds the features, runs every method on both splits and logs it.
+`fold0_baselines.py` adds the learning-curve comparison, and
+`results_table.py` rebuilds the tables from the log:
+
+```
+python scripts/fetch_msas.py --raw-dir ../variantlens_raw --data-dir ../variantlens_data
+python scripts/conservation_ablation.py --raw-dir ../variantlens_raw --data-dir ../variantlens_data
+python scripts/fold0_baselines.py --data-dir ../variantlens_data --log --conservation
+python scripts/results_table.py --data-dir ../variantlens_data
+```
+
+`--raw-dir` must hold ProteinGym's `DMS_substitutions.csv` reference file.
 
 *Educational use only. Not for clinical decisions.*

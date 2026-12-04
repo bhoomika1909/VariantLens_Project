@@ -6,10 +6,16 @@ anything about where fine-tuning overtakes the alternatives, the alternatives
 have to be measured on *that* fold with *those* labels, not on the five-fold
 average in the baseline table. This script does that:
 
-  1. ESM-2 zero-shot Spearman on the fold, for whichever model sizes have a
-     predictions file.
+  1. The free scores on the fold - ESM-2 zero-shot, and the alignment's
+     log-odds from `conservation_ablation.py` - for whichever have a
+     predictions file. With `--log` they are written to the MLflow log as split
+     `low_n_reference`, so `results_table.py` can put them under the curve as
+     the lines fine-tuning has to cross.
   2. Ridge on frozen embeddings, fit on exactly the variants recorded in
-     `draws.json` for each (N, seed), tested on the same held-out fold.
+     `draws.json` for each (N, seed), tested on the same held-out fold. With
+     `--conservation` it runs a second time with the three conservation
+     features appended: the brief's test of whether conservation moves the
+     crossover. With `--log` both curves go to the log at the headline alpha.
 
 Ridge is `Ridge(alpha=1.0)` on the raw embedding difference, matching
 `variantlens.baselines.ridge`, so the numbers sit on the same scale as the
@@ -25,6 +31,7 @@ In Colab:
 Locally:
 
     python scripts/fold0_baselines.py --data-dir ../variantlens_data
+    python scripts/fold0_baselines.py --data-dir ../variantlens_data --log
 """
 
 from __future__ import annotations
@@ -39,7 +46,7 @@ import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from variantlens import evaluation as E  # noqa: E402
+from variantlens import evaluation as E, tracking  # noqa: E402
 
 DEFAULT_DATA_DIR = Path("/content/drive/MyDrive/VariantLens/data")
 REPO_DIR = Path(__file__).resolve().parents[1]
@@ -49,9 +56,13 @@ REPO_DIR = Path(__file__).resolve().parents[1]
 # five seeds, where the 200-step runs used seeds 0-2 only.
 DEFAULT_DRAWS = REPO_DIR / "curve_p53_50steps" / "draws.json"
 
-ZERO_SHOT_FILES = {
-    "150M": "predictions_zero_shot_150M.csv",
-    "35M": "predictions_zero_shot_35M.csv",
+# Scores that use no labels at all: method name -> (model label, file).
+FREE_SCORES = {
+    "zero_shot_esm2_150M": ("esm2_150M", "predictions_zero_shot_150M.csv"),
+    "zero_shot_esm2_35M": ("esm2_35M", "predictions_zero_shot_35M.csv"),
+    "alignment_logodds": ("msa_site_independent", "predictions_alignment_logodds.csv"),
+    "alignment_logodds_medianfill": (
+        "msa_site_independent", "predictions_alignment_logodds_medianfill.csv"),
 }
 
 
@@ -71,36 +82,78 @@ def load_fold(data_dir: Path, protein: str, fold: int):
 
 def zero_shot_table(data_dir: Path, test: pd.DataFrame) -> pd.DataFrame:
     rows = []
-    for tag, fn in ZERO_SHOT_FILES.items():
+    for method, (model, fn) in FREE_SCORES.items():
         path = data_dir / fn
         if not path.exists():
-            print(f"  ESM-2 {tag:>4}  (no {fn}, skipped)")
+            print(f"  {method:<30} (no {fn}, skipped)")
             continue
         z = pd.read_csv(path)[["UniProt_ID", "mutant", "prediction"]]
         m = test.merge(z, on=["UniProt_ID", "mutant"], how="left")
         if m.prediction.isna().any():
             raise SystemExit(f"error: {fn} is missing scores for this fold")
         rho = E.spearman(m.DMS_score_std, m.prediction)
-        print(f"  ESM-2 {tag:>4}  n={len(m)}  Spearman = {rho:.4f}")
-        rows.append({"model": tag, "n": len(m), "spearman": rho})
+        print(f"  {method:<30} n={len(m)}  Spearman = {rho:.4f}")
+        rows.append({"method": method, "model": model, "n": len(m), "spearman": rho})
     return pd.DataFrame(rows)
+
+
+def log_zero_shot(data_dir: Path, zs: pd.DataFrame, protein: str, fold: int) -> None:
+    """Record the fold's zero-shot score, so the table reads it from the log.
+
+    A free score uses no labels at any N, so it is logged once with
+    n_train=0, under its own split name rather than inside the curve.
+    `results_table.py` keeps only the latest row per run identity, so running
+    this twice does not count the score twice.
+    """
+    tracking.setup(data_dir)
+    for row in zs.itertuples(index=False):
+        tracking.log_run(
+            method=row.method,
+            split="low_n_reference",
+            metrics={
+                "n_mutations": int(row.n),
+                f"spearman_{protein}": float(row.spearman),
+                "spearman_pooled": float(row.spearman),
+            },
+            model=row.model,
+            n_train=0,
+            holdout=protein,
+            eval_subset=f"position_fold{fold}",
+            source="scripts/fold0_baselines.py",
+        )
+        print(f"  logged {row.method} on {protein} fold {fold}")
+
+
+def log_ridge_curve(curve: pd.DataFrame, method: str, model: str, alpha: float,
+                    protein: str, fold: int, n_test: int) -> None:
+    """One run per (N, seed), at the headline alpha, beside the LoRA curve."""
+    column = f"alpha_{alpha:g}"
+    for row in curve.itertuples(index=False):
+        rho = float(getattr(row, column))
+        tracking.log_run(
+            method=method,
+            split="low_n_curve",
+            metrics={"n_mutations": n_test, f"spearman_{protein}": rho,
+                     "spearman_pooled": rho},
+            model=model,
+            seed=int(row.seed),
+            n_train=int(row.N),
+            holdout=protein,
+            eval_subset=f"position_fold{fold}",
+            source="scripts/fold0_baselines.py",
+            ridge_alpha=alpha,
+        )
+    print(f"  logged {len(curve)} runs of {method}")
 
 
 def ridge_curve(
     test: pd.DataFrame,
     pool: pd.DataFrame,
-    embeddings: Path,
+    feats,
     draws: dict[str, list[str]],
     alphas: list[float],
 ) -> pd.DataFrame:
     from sklearn.linear_model import Ridge
-
-    emb = np.load(embeddings, allow_pickle=True)
-
-    def feats(df: pd.DataFrame) -> np.ndarray:
-        return np.stack(
-            [emb[f"{p}|{m}"] for p, m in zip(df.UniProt_ID, df.mutant)]
-        ).astype(np.float32)
 
     X_test, y_test = feats(test), test.DMS_score_std.to_numpy()
     by_mut = pool.set_index("mutant")
@@ -161,6 +214,16 @@ def main() -> int:
         help="ridge penalties; the first one is the headline number",
     )
     ap.add_argument("--out", default="fold0_ridge_curve.csv")
+    ap.add_argument(
+        "--log",
+        action="store_true",
+        help="write the free scores and the ridge curves to the MLflow log",
+    )
+    ap.add_argument(
+        "--conservation",
+        action="store_true",
+        help="also run the ridge curve with conservation features appended",
+    )
     args = ap.parse_args()
 
     if not args.data_dir.is_dir():
@@ -177,7 +240,9 @@ def main() -> int:
     )
 
     print(f"\n=== zero-shot on {args.protein} fold {args.fold} ===")
-    zero_shot_table(args.data_dir, test)
+    zs = zero_shot_table(args.data_dir, test)
+    if args.log and not zs.empty:
+        log_zero_shot(args.data_dir, zs, args.protein, args.fold)
 
     embeddings = args.data_dir / args.embeddings
     if not embeddings.exists():
@@ -185,7 +250,14 @@ def main() -> int:
         return 0
 
     draws = json.loads(args.draws.read_text())
-    curve = ridge_curve(test, pool, embeddings, draws, args.alphas)
+    emb = np.load(embeddings, allow_pickle=True)
+
+    def emb_feats(df: pd.DataFrame) -> np.ndarray:
+        return np.stack(
+            [emb[f"{p}|{m}"] for p, m in zip(df.UniProt_ID, df.mutant)]
+        ).astype(np.float32)
+
+    curve = ridge_curve(test, pool, emb_feats, draws, args.alphas)
 
     print(f"\n=== ridge on {embeddings.name}, per draw ===")
     print(curve.to_string(index=False, float_format=lambda v: f"{v:7.4f}"))
@@ -196,6 +268,30 @@ def main() -> int:
     out_path = args.data_dir / args.out
     curve.to_csv(out_path, index=False)
     print(f"\nwrote {out_path}")
+
+    headline = args.alphas[0]
+    if args.log:
+        log_ridge_curve(curve, "frozen_esm2_150M_ridge_curve", "esm2_150M_frozen",
+                        headline, args.protein, args.fold, len(test))
+
+    if args.conservation:
+        from variantlens import conservation as C
+
+        table = pd.read_csv(args.data_dir / "conservation_features.csv")
+
+        def emb_cons_feats(df: pd.DataFrame) -> np.ndarray:
+            return np.hstack([emb_feats(df), C.feature_matrix(df, table)])
+
+        cons_curve = ridge_curve(test, pool, emb_cons_feats, draws, args.alphas)
+        print("\n=== ridge on embeddings + conservation, mean (std) over seeds ===")
+        print(summarise(cons_curve, args.alphas).to_string())
+        cons_path = out_path.with_name(out_path.stem + "_conservation.csv")
+        cons_curve.to_csv(cons_path, index=False)
+        print(f"wrote {cons_path}")
+        if args.log:
+            log_ridge_curve(cons_curve, "frozen_esm2_150M_cons_ridge_curve",
+                            "esm2_150M_frozen+conservation", headline,
+                            args.protein, args.fold, len(test))
     return 0
 
 

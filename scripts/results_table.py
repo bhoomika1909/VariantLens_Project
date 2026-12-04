@@ -10,6 +10,8 @@ Three tables come out, into `results/`:
 * `comparison_position.csv` - the position-held-out split, every method.
 * `comparison_protein.csv` - leave-one-protein-out, every method.
 * `learning_curve.csv` - the low-N curve, mean and spread over seeds.
+* `learning_curve_reference.csv` - zero-shot on the curve's own test fold, the
+  line the curve has to cross (logged by `fold0_baselines.py --log`).
 
 plus `RESULTS.md`, which renders all three with the caveats attached. The
 caveats are the point: three of them are easy to lose when a table is copied
@@ -55,12 +57,17 @@ METHOD_ORDER = [
     "constant",
     "onehot_ridge",
     "onehot_blosum_ridge",
+    "onehot_blosum_cons_ridge",
+    "alignment_logodds",
+    "alignment_logodds_medianfill",
     "zero_shot_esm2_35M",
     "zero_shot_esm2_150M",
     "frozen_esm2_35M_ridge",
     "frozen_esm2_35M_gbm",
     "frozen_esm2_150M_ridge",
+    "frozen_esm2_150M_cons_ridge",
     "frozen_esm2_150M_gbm",
+    "frozen_esm2_150M_cons_gbm",
     "lora_r8",
     "lora_r8_mcdropout",
 ]
@@ -69,6 +76,11 @@ LABELS = {
     "constant": "Train mean (floor)",
     "onehot_ridge": "One-hot + ridge",
     "onehot_blosum_ridge": "One-hot + BLOSUM62 + ridge",
+    "onehot_blosum_cons_ridge": "One-hot + BLOSUM62 + conservation + ridge",
+    "alignment_logodds": "Alignment log-odds, no training",
+    "alignment_logodds_medianfill": "Alignment log-odds, median fill",
+    "frozen_esm2_150M_cons_ridge": "Frozen ESM-2 150M + conservation + ridge",
+    "frozen_esm2_150M_cons_gbm": "Frozen ESM-2 150M + conservation + GBM",
     "zero_shot_esm2_35M": "ESM-2 35M zero-shot",
     "zero_shot_esm2_150M": "ESM-2 150M zero-shot",
     "frozen_esm2_35M_ridge": "Frozen ESM-2 35M + ridge",
@@ -129,8 +141,16 @@ def comparison(runs: pd.DataFrame, split: str) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
+CURVE_LABELS = {
+    "lora_r8_curve_200steps": "LoRA, 200 steps",
+    "lora_r8_curve_50steps": "LoRA, 50 steps",
+    "frozen_esm2_150M_ridge_curve": "Frozen 150M + ridge",
+    "frozen_esm2_150M_cons_ridge_curve": "Frozen 150M + conservation + ridge",
+}
+
+
 def learning_curve(runs: pd.DataFrame) -> pd.DataFrame:
-    """Mean and standard deviation over seeds for each (budget, N)."""
+    """Mean and standard deviation over seeds for each (curve, N)."""
     block = runs[runs["split"] == "low_n_curve"]
     if block.empty:
         return pd.DataFrame()
@@ -141,10 +161,33 @@ def learning_curve(runs: pd.DataFrame) -> pd.DataFrame:
         .rename(columns={"count": "seeds", "n_train": "N"})
     )
     grouped["N"] = grouped["N"].astype(int)
-    grouped["budget"] = (
-        grouped["method"].str.extract(r"curve_(\d+)steps")[0] + " steps"
-    )
-    return grouped.sort_values(["method", "N"])
+    grouped["budget"] = grouped["method"].map(CURVE_LABELS).fillna(grouped["method"])
+    order = {m: i for i, m in enumerate(CURVE_LABELS)}
+    grouped["_o"] = grouped["method"].map(order).fillna(len(order))
+    return grouped.sort_values(["_o", "N"]).drop(columns="_o")
+
+
+def learning_curve_reference(runs: pd.DataFrame) -> pd.DataFrame:
+    """Zero-shot on the curve's test fold: the free score the curve must beat."""
+    block = runs[runs["split"] == "low_n_reference"]
+    if block.empty:
+        return pd.DataFrame()
+    ref = block[["method", "eval_subset", "n_mutations", "spearman_pooled"]].copy()
+    ref["label"] = ref["method"].map(lambda m: LABELS.get(m, m))
+    ref["n_mutations"] = ref["n_mutations"].astype(int)
+    return ref.sort_values("method", ascending=False)
+
+
+def reference_section(ref: pd.DataFrame) -> str:
+    if ref.empty:
+        return ("The zero-shot reference on this fold is not logged. Run "
+                "`scripts/fold0_baselines.py --log` first.")
+    return f"""The free reference, scored on the same held-out variants with no labels at all.
+This, not the zero-shot row in the position table, is the line the curve has to
+cross: that row covers every TP53 fold, the curve only fold 0.
+
+{as_markdown(ref, ["label", "eval_subset", "n_mutations", "spearman_pooled"],
+             ["Method", "Test set", "Variants", "ρ"])}"""
 
 
 def as_markdown(frame: pd.DataFrame, columns: list[str], headers: list[str]) -> str:
@@ -237,10 +280,12 @@ def main() -> int:
     position = comparison(runs, "position")
     protein = comparison(runs, "protein")
     curve = learning_curve(runs)
+    reference = learning_curve_reference(runs)
 
     position.to_csv(args.out / "comparison_position.csv", index=False)
     protein.to_csv(args.out / "comparison_protein.csv", index=False)
     curve.to_csv(args.out / "learning_curve.csv", index=False)
+    reference.to_csv(args.out / "learning_curve_reference.csv", index=False)
 
     columns = ["label", "P53_HUMAN", "PTEN_HUMAN", "MSH2_HUMAN", "pooled", "auc_pooled"]
     headers = ["Method", "TP53", "PTEN", "MSH2", "Pooled ρ", "ClinVar AUC"]
@@ -268,12 +313,16 @@ Trained on two proteins, tested on the third.
 
 ## Low-N learning curve
 
-TP53 position fold 0 (1,501 held-out variants). The model starts as the
+TP53 position fold 0 (1,501 held-out variants). LoRA starts as the
 cross-protein adapter and is adapted with N labelled TP53 mutations drawn only
-from the other position folds. N=0 is the unadapted cross-protein model.
+from the other position folds; N=0 is the unadapted cross-protein model. The
+ridge curves are fit from scratch on exactly the same draws (same N, same
+seeds, same variants), at alpha=1, so the rows compare like with like.
 
 {as_markdown(curve, ["budget", "N", "seeds", "mean", "std"],
-             ["Budget", "N", "Seeds", "Mean ρ", "SD"])}
+             ["Curve", "N", "Seeds", "Mean ρ", "SD"])}
+
+{reference_section(reference)}
 
 {calibration_section(args.out)}
 
@@ -282,7 +331,22 @@ from the other position folds. N=0 is the unadapted cross-protein model.
 **Zero-shot has no cross-protein row, and that is not an omission.** It never
 trains, so its in-protein and cross-protein scores are the same number by
 construction. It is the reference line both tables are read against, not
-another competitor.
+another competitor. The same holds for the two alignment log-odds rows.
+
+**Conservation features use no labels.** They come from ProteinGym's
+alignments of natural sequences and ProteinGym's own sequence weights, so
+adding them to a split leaks nothing. The alignment log-odds reproduce
+ProteinGym's published site-independent Spearman on MSH2 (0.349 vs 0.352) and
+PTEN (0.478 vs 0.480).
+
+**The alignment score depends on how uncovered positions are filled.** 10-25%
+of positions per protein are outside the alignment's focus columns. Scoring
+them 0, as decided before any result was seen, gives TP53 0.445; the
+protein's median log-odds gives 0.351, which matches ProteinGym's published
+0.350. TP53's unaligned stretches are strongly tolerated (mean DMS +0.76
+against -0.13), so the zero fill is right about the biology but it is a choice,
+and both rows are reported. The trained methods also see a `covered` flag, so
+for a linear model the fill value is absorbed and does not matter.
 
 **The LoRA rows are not all on the same test set.** `lora_r8` is scored on every
 variant of the held-out protein; `lora_r8_mcdropout` is the same adapter scored
@@ -305,7 +369,7 @@ chosen after the 50-step results were seen, and there is no validation set at
 these N, so it is a fixed budget rather than a tuned one.
 """
     (args.out / "RESULTS.md").write_text(document)
-    print(f"wrote {args.out / 'RESULTS.md'} and three CSVs")
+    print(f"wrote {args.out / 'RESULTS.md'} and the CSVs beside it")
     return 0
 
 

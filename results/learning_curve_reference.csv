@@ -1,0 +1,5 @@
+method,eval_subset,n_mutations,spearman_pooled,label
+zero_shot_esm2_35M,position_fold0,1501,-0.1472587773264339,ESM-2 35M zero-shot
+zero_shot_esm2_150M,position_fold0,1501,0.3248633924476448,ESM-2 150M zero-shot
+alignment_logodds_medianfill,position_fold0,1501,0.4510430604707108,"Alignment log-odds, median fill"
+alignment_logodds,position_fold0,1501,0.4979118557952743,"Alignment log-odds, no training"
