@@ -1,0 +1,18 @@
+{
+ "args": {
+  "data": "data",
+  "adapter": "/content/drive/MyDrive/VariantLens/runs/lopo_MSH2",
+  "mode": "protein",
+  "fold": 0,
+  "holdout": "MSH2_HUMAN",
+  "max_res": 510,
+  "bs": 16,
+  "out": "",
+  "dry_run": false
+ },
+ "n": 16749,
+ "test": {
+  "MSH2_HUMAN": 0.3428101445635913,
+  "pooled": 0.3428101445635913
+ }
+}
