@@ -59,9 +59,14 @@ ADAPTER_RANK = 8
 
 # Held-out-protein runs: the result.json and which protein it held out. The
 # PTEN run wrote to the repo root rather than a subfolder.
+# Both leave-one-protein-out runs, each in its own directory. The PTEN result
+# sat at the repository root until 4 December, when Track B moved it into
+# lopo_pten/. A missing file here is only reported as a skip, so leaving the old
+# path in place would have dropped PTEN from the log without failing, and the
+# results tables are generated from that log.
 LOPO_RUNS = [
     ("lopo_p53/result.json", "P53_HUMAN"),
-    ("result.json", "PTEN_HUMAN"),
+    ("lopo_pten/result.json", "PTEN_HUMAN"),
 ]
 
 # The 200-step curve lives in two files: `_small` holds N=10 and 50, the other
