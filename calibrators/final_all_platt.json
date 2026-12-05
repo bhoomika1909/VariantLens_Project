@@ -1,0 +1,8 @@
+{
+ "slope": 4.840584529337999,
+ "intercept": -0.7971674538820746,
+ "n_fit": 98,
+ "n_pathogenic": 42,
+ "convention": "P(pathogenic) = sigmoid(slope * (-score) + intercept)",
+ "fit_on": "final_all scores, ClinVar variants in position fold 0 (TP53 + MSH2; PTEN excluded)"
+}
