@@ -1,0 +1,6 @@
+streamlit==1.67.0
+altair==6.3.0
+pandas==3.1.1
+numpy==2.5.5
+py3Dmol==3.0.0
+requests==2.34.2
