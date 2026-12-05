@@ -11,6 +11,10 @@ Baseline conventions:
 Run from the repo root:
   python plot_curve.py                                   # LoRA only
   python plot_curve.py --baselines baselines.csv         # LoRA + baselines
+Optionally also overlay Vasudha's repo files directly:
+  python plot_curve.py --summary results/learning_curve.csv --reference results/learning_curve_reference.csv
+  --summary   rows with columns method,N,mean,std (e.g. the ridge curves) -> lines with error bars
+  --reference rows with columns method,spearman_pooled,label -> dashed horizontal lines (no labels needed)
 Writes learning_curve.png and learning_curve_table.csv.
 """
 import argparse
@@ -42,6 +46,11 @@ def main():
     ap.add_argument("--curves", nargs="+", default=["curve_p53_200steps", "curve_p53_200steps_small"],
                     help="folders with curve.csv from the SAME adaptation budget (200 steps)")
     ap.add_argument("--baselines", default="")
+    ap.add_argument("--summary", default="", help="csv with method,N,mean,std[,seeds,budget]")
+    ap.add_argument("--summary_methods", nargs="+",
+                    default=["frozen_esm2_150M_ridge_curve", "frozen_esm2_150M_cons_ridge_curve"])
+    ap.add_argument("--reference", default="", help="csv with method,spearman_pooled,label")
+    ap.add_argument("--ref_methods", nargs="+", default=["zero_shot_esm2_150M", "alignment_logodds"])
     ap.add_argument("--title", default="TP53 position fold 0: Spearman vs labels from the new protein")
     ap.add_argument("--out", default="learning_curve.png")
     a = ap.parse_args()
@@ -55,10 +64,26 @@ def main():
         df = pd.concat([df, b[["method", "N", "seed", "spearman"]]], ignore_index=True)
 
     t = summarize(df)
+    extra = []
+    if a.summary:
+        sm = pd.read_csv(a.summary)
+        sm = sm[sm.method.isin(a.summary_methods)]
+        lab = sm["budget"] if "budget" in sm.columns else sm["method"]
+        extra.append(pd.DataFrame({"method": lab.values, "N": sm["N"].values, "mean": sm["mean"].values,
+                                   "std": sm["std"].fillna(0).values,
+                                   "n": sm["seeds"].values if "seeds" in sm.columns else np.nan}))
+    if a.reference:
+        rf = pd.read_csv(a.reference)
+        rf = rf[rf.method.isin(a.ref_methods)]
+        lab = rf["label"] if "label" in rf.columns else rf["method"]
+        extra.append(pd.DataFrame({"method": lab.values, "N": 0, "mean": rf["spearman_pooled"].values,
+                                   "std": 0.0, "n": 1}))
+    if extra:
+        t = pd.concat([t, *extra], ignore_index=True)
     t.to_csv(a.out.replace(".png", "_table.csv"), index=False)
     print(t.round(3).to_string(index=False))
 
-    Ns = sorted(df.N.unique())
+    Ns = sorted(t.N.unique())
     xpos = {n: i for i, n in enumerate(Ns)}  # equally spaced: N is roughly log-scale
     fig, ax = plt.subplots(figsize=(7, 4.5))
     colors = plt.rcParams["axes.prop_cycle"].by_key()["color"]
