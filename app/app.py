@@ -10,7 +10,7 @@ import streamlit.components.v1 as components            # lets us embed the 3D v
 
 # Let the app find the team's shared code (the "variantlens" folder, one level up)
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from variantlens.scorer import score_mutation, IS_FAKE              # NEW (edit 1): the REAL scorer
+from variantlens.scorer import score_mutation, IS_FAKE              # the REAL scorer
 from variantlens.mutations import parse_mutant, AMINO_ACIDS        # AMINO_ACIDS = the 20 letters, in order
 
 # Each protein's ID in the UniProt dictionary
@@ -22,6 +22,16 @@ THREE_TO_ONE = {
     "GLY": "G", "HIS": "H", "ILE": "I", "LEU": "L", "LYS": "K", "MET": "M", "PHE": "F",
     "PRO": "P", "SER": "S", "THR": "T", "TRP": "W", "TYR": "Y", "VAL": "V",
 }
+
+# Full names of the 20 amino acids, for the plain-language report
+AA_NAMES = {
+    "A": "alanine", "R": "arginine", "N": "asparagine", "D": "aspartic acid", "C": "cysteine",
+    "Q": "glutamine", "E": "glutamic acid", "G": "glycine", "H": "histidine", "I": "isoleucine",
+    "L": "leucine", "K": "lysine", "M": "methionine", "F": "phenylalanine", "P": "proline",
+    "S": "serine", "T": "threonine", "W": "tryptophan", "Y": "tyrosine", "V": "valine",
+}
+
+FOLDED_CUTOFF = 70          # NEW 10c: AlphaFold confidence >= 70 = "well-folded" (same rule as our error analysis)
 
 
 @st.cache_data(show_spinner=False)          # remember the answer, so we ask UniProt only once per protein
@@ -46,13 +56,51 @@ def get_structure(gene):
     return pdb.text
 
 
-def residue_at(pdb_text, position):
-    """The 1-letter amino acid AlphaFold has at a position (None if not found)."""
+def ca_line(pdb_text, position):
+    """NEW 10c: the AlphaFold file line for this position's central (CA) atom, or None."""
     for line in pdb_text.splitlines():
-        # Each residue has one "CA" (central carbon) atom line; read its name and number
         if line.startswith("ATOM") and line[12:16].strip() == "CA" and int(line[22:26]) == position:
-            return THREE_TO_ONE.get(line[17:20])
+            return line
     return None
+
+
+def residue_at(pdb_text, position):
+    """The 1-letter amino acid AlphaFold has at a position (characters 18-20 of its CA line)."""
+    line = ca_line(pdb_text, position)
+    return THREE_TO_ONE.get(line[17:20]) if line else None
+
+
+def plddt_at(pdb_text, position):
+    """NEW 10c: AlphaFold's confidence (pLDDT, 0-100) at a position (characters 61-66 of its CA line)."""
+    line = ca_line(pdb_text, position)
+    return float(line[60:66]) if line else None
+
+
+def sensitivity_sentence(gene, position, heatmap):
+    """Compare this position's average score with every other position's average."""
+    pos_means = [sum(row) / len(row) for row in heatmap]          # LOOP: each position's average (one per column)
+    mine = pos_means[position - 1]                                 # this position's average
+    pct = 100 * sum(m < mine for m in pos_means) / len(pos_means)  # % of positions with a LOWER average
+    if pct >= 75:
+        return (f"Position {position} is one of the **most sensitive** in {gene}: changes here "
+                f"score higher than at {pct:.0f}% of its positions. ")
+    if pct <= 25:
+        return (f"Position {position} is fairly **tolerant**: changes here score lower than at "
+                f"{100 - pct:.0f}% of {gene}'s positions. ")
+    return (f"Position {position} is **moderately sensitive**: changes here score higher than at "
+            f"{pct:.0f}% of {gene}'s positions. ")
+
+
+def structure_sentence(plddt):
+    """NEW 10c: folded or flexible? Flexible = where our error analysis found every model unreliable."""
+    if plddt is None:
+        return ""                                                  # no AlphaFold data: say nothing
+    if plddt >= FOLDED_CUTOFF:
+        return (f"It sits in a **well-folded** part of the protein (AlphaFold confidence {plddt:.0f}/100), "
+                "where our models are most reliable. ")
+    return (f"It sits in a **flexible** part of the protein (AlphaFold confidence {plddt:.0f}/100). "
+            "In our tests, every model predicted mutations in flexible regions poorly, "
+            "so treat this score with **extra caution**. ")
 
 
 def show_structure(pdb_text, position):
@@ -101,7 +149,7 @@ def show_heatmap(heatmap, sequence, position, new_letter, window=15):
 st.title("VariantLens")
 st.write("Interpretable prediction of protein mutation impact")
 
-if IS_FAKE:                                              # now False, so this box no longer shows
+if IS_FAKE:                                              # False with the real scorer, so this box doesn't show
     st.warning("Demo mode: scores are placeholders, not real predictions.")
 
 # --- Inputs ---
@@ -141,7 +189,7 @@ if st.button("Analyze"):
     result = score_mutation(gene, mutation)
     notes = result.get("annotations") or {}
 
-    # NEW (edit 4): synonymous = the letter doesn't change (e.g. R175R), so there's nothing to predict
+    # Synonymous = the letter doesn't change (e.g. R175R), so there's nothing to predict
     if notes.get("synonymous"):
         st.info(f"{mutation} is synonymous: the amino acid stays {real_letter}, "
                 "so no change to the protein is expected.")
@@ -149,7 +197,7 @@ if st.button("Analyze"):
 
     score = result["score"]
 
-    # NEW (edit 3): three levels instead of one cut-off
+    # Three levels instead of one cut-off
     if score >= 0.5:
         label = "Likely damaging"
     elif score >= 0.25:
@@ -162,23 +210,37 @@ if st.button("Analyze"):
     st.caption("A relative impact score for comparing mutations, not a clinical probability of disease. "
                "Levels: ≥ 0.50 likely damaging · 0.25–0.50 uncertain · < 0.25 likely tolerated.")
 
-    # NEW (edit 2): no confidence range, because there's no validated uncertainty estimate
+    # No confidence range, because there's no validated uncertainty estimate
     if result["ci"] is not None:
         st.write(f"Confidence range: {result['ci'][0]:.2f} – {result['ci'][1]:.2f}")
     else:
         st.caption("Confidence range: not available (no validated uncertainty estimate).")
 
-    # 5. The sensitivity heatmap around the mutation (now REAL scores)
+    # NEW 10c: load the AlphaFold structure NOW (the report needs its confidence; it's cached)
+    try:
+        pdb_text = get_structure(gene)
+    except (requests.RequestException, KeyError, IndexError):
+        pdb_text = None                                  # the report skips the structure sentence
+    plddt = plddt_at(pdb_text, position) if pdb_text else None
+
+    # Plain-language report: what changed + verdict + sensitivity + (NEW 10c) folded or flexible
+    st.subheader("What this means")
+    st.info(f"**{mutation}** changes **{AA_NAMES[old_letter]} ({old_letter})** to "
+            f"**{AA_NAMES[new_letter]} ({new_letter})** at position {position} of {gene}. "
+            f"VariantLens rates it **{label.lower()}** (relative impact score {score:.2f} on a 0–1 scale). "
+            + sensitivity_sentence(gene, position, result["heatmap"])
+            + structure_sentence(plddt)                                         # NEW 10c
+            + "\n\n*This is a research tool, not medical advice.*")
+
+    # 5. The sensitivity heatmap around the mutation (real scores)
     st.subheader("Sensitivity heatmap")
     st.caption("Each square: the relative impact of putting that letter at that position. "
                "Darker red = more damaging. Blue box = your mutation. Hover a square to see its score.")
     show_heatmap(result["heatmap"], sequence, position, new_letter)
 
-    # 6. The 3D structure from AlphaFold
+    # 6. The 3D structure from AlphaFold (reuses the file loaded above)
     st.subheader("3D structure (AlphaFold)")
-    try:
-        pdb_text = get_structure(gene)
-    except (requests.RequestException, KeyError, IndexError):
+    if pdb_text is None:
         st.error("Could not load the AlphaFold structure. Try again in a moment.")
         st.stop()
 
@@ -190,6 +252,6 @@ if st.button("Analyze"):
                    "the red ball may be in the wrong place.")
     show_structure(pdb_text, position)
 
-    # NEW: say which model produced the score
+    # Say which model produced the score
     if notes.get("source"):
         st.caption(f"Model: {notes['source']}")
