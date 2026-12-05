@@ -1,50 +1,70 @@
-# LoRA model notes 
+# LoRA model notes
 
 ## Model
 - Base: `facebook/esm2_t30_150M_UR50D` (ESM-2 150M).
 - LoRA: rank 8, alpha 16, dropout 0.1, on the `query` and `value` projections. 614,400 trainable parameters of 148,343,001 (0.41%).
 - Head: dropout 0.1 + one linear layer on the hidden state at the mutated position.
-- Input: the mutant sequence, cropped to 510 residues around the mutation (`make_window` in `train_lora.py`). Token index = 0-based position in the window + 1 (CLS token).
-- Output: z-scored fitness score (higher = fitter). One number per variant, no uncertainty yet.
-- Training: MSE loss, AdamW (lr 1e-4), fp16 autocast, batch size 4 x 8 accumulation, gradient clipping 1.0, early stopping on validation Spearman, seed 0.
+- Input: the mutant sequence, cropped to a window around the mutation (`make_window` in `train_lora.py`): 510 residues for the evaluation runs, 256 for the app adapter `final_all`. Token index = 0-based position in the window + 1 (CLS token).
+- Output: z-scored fitness score (higher = better tolerated). One number per variant.
+- Training: MSE loss, AdamW (lr 1e-4), fp16 autocast on CUDA (fp32 on the Mac), batch size 4 x 8 accumulation, gradient clipping 1.0, early stopping on validation Spearman (patience 2), seed 0.
 
 ## Files
-- `train_lora.py`: training. `--mode position --fold k` or `--mode protein --holdout <UniProt_ID>`.
-- `learning_curve.py`: adapts a held-out-protein adapter with N labels. Imports from `train_lora.py`, so keep them in the same folder.
-- `lopo_p53/`: adapter (`adapter_model.safetensors`, `adapter_config.json`), `head.pt` and `result.json`. Trained on PTEN and MSH2 only; TP53 never seen.
-- `curve_p53_50steps/`, `curve_p53_200steps/`, `curve_p53_200steps_small/`: `curve.csv` (N, seed, spearman) and `draws.json` (the exact variants drawn, keyed `"N_seed"`). Draws are deterministic: the same N and seed give the same variants.
+- `train_lora.py`: training. `--mode position --fold k`, `--mode protein --holdout <UniProt_ID>`, `--mode all` (app model). Runs on cuda, Apple mps or cpu. `--max_res` sets the window.
+- `learning_curve.py`: adapts a held-out-protein adapter with N labels. Test = position fold 0 of the held-out protein; labels come from the other folds, so no test position is seen.
+- `evaluate_adapter.py`: scores a saved adapter on a held-out protein or position fold without retraining.
+- `uncertainty.py`: Monte Carlo dropout check.
+- `plot_curve.py`: learning-curve figure and table (`figures/`).
+- `scripts/precompute_heatmaps.py`: scores every substitution in TP53, PTEN, MSH2 with `final_all` (writes `heatmaps/raw_<UniProt_ID>.csv`).
+- `scripts/fit_final_calibrator.py`: fits `calibrators/final_all_platt.json`.
+- `variantlens/scorer.py`: the real `score_mutation()` (a lookup into `heatmaps/`, no torch needed at run time).
+- Results: `lopo_p53/`, `lopo_MSH2/` (adapter + result), `pos_fold0/` to `pos_fold4/` (`result.json`), `curve_p53_*` (learning curves), `unc_P53/` (dropout check), `final_all/` (app adapter).
 
 ## Results
-Spearman against the z-scored DMS scores. Single runs, no confidence intervals beyond the seed spread shown.
+Spearman against the z-scored DMS scores. Single runs (seed 0) unless stated.
 
-**Held-out protein (trained on PTEN + MSH2, tested on all 7,467 TP53 variants):** 0.347. Best validation Spearman 0.535 (3 epochs).
+**Held-out protein (trained on the other two proteins, tested on all variants of the held-out one):**
 
-**Learning curve, TP53 position fold 0 (1,501 test variants).** Labels are drawn only from the other position folds, so no test position is seen during adaptation.
-
-| Labels (N) | 200 steps, 3 seeds (mean, std) | 50 steps, 5 seeds (mean, std) |
+| Held out | Spearman | Epochs |
 |---|---|---|
-| 0 | 0.309 | 0.309 |
-| 10 | 0.483 (0.106) | 0.445 (0.101) |
-| 50 | 0.584 (0.025) | 0.536 (0.041) |
-| 100 | 0.577 (0.019) | 0.521 (0.022) |
-| 500 | 0.646 (0.010) | 0.540 (0.011) |
+| TP53 | 0.347 | 3 |
+| PTEN | 0.455 | 3 |
+| MSH2 | 0.343 | 2 of 3 (stopped early, best epoch val 0.626) |
 
-N=0 is the cross-protein model with no TP53 labels. Different folds are not comparable: the 0.347 above uses all of TP53, the curve uses fold 0 only.
+**In-protein, five position folds** (all proteins in training; 1 epoch, 510-residue windows, test = about 6,300 variants per fold across the three proteins):
 
-**Held-out PTEN (trained on TP53 + MSH2, tested on all PTEN variants):** 0.455. Best validation Spearman 0.602.
+| | F0 | F1 | F2 | F3 | F4 | Mean ± SD | Held-out | Gap |
+|---|---|---|---|---|---|---|---|---|
+| Pooled | 0.561 | 0.544 | 0.549 | 0.531 | 0.535 | 0.544 ± 0.012 | n/a | n/a |
+| TP53 | 0.686 | 0.522 | 0.643 | 0.585 | 0.646 | 0.617 ± 0.064 | 0.347 | +0.270 |
+| PTEN | 0.506 | 0.378 | 0.527 | 0.483 | 0.483 | 0.475 ± 0.057 | 0.455 | +0.020 |
+| MSH2 | 0.510 | 0.578 | 0.501 | 0.478 | 0.463 | 0.506 ± 0.044 | 0.343 | +0.163 |
 
-## App adapter (final_all/)
-Trained on all three proteins, 1 epoch, 256-residue windows (--max_res 256), run on a MacBook Air (mps).
-Validation Spearman 0.562 on position fold 0, which is not a held-out score.
-score_mutation() must crop to 256 residues around the mutation (make_window with MAX_RES = 256), as in training.
+The held-out scores for TP53 and MSH2 are below every in-protein fold; PTEN's held-out score is within its fold range. Fold 0 is the early test run with the same settings.
 
-**MC-dropout uncertainty (held-out TP53, fold 0, 10 passes):** mean SD 0.056. Spearman(SD, absolute error) -0.06; Spearman(SD, rank error) -0.04 (p = 0.09). No trend across uncertainty bins. Not usable as a confidence interval, so the app should not show one.
+**Learning curve, TP53 position fold 0 (1,501 variants).** Labels are drawn only from the other position folds. LoRA starts from the PTEN+MSH2 adapter and adapts for 200 steps (3 seeds). Ridge baselines are Vasudha's (5 seeds, alpha = 1, N target labels only).
 
-**App scorer (final_all, 256-residue windows):** raw scores precomputed for every substitution in TP53, PTEN and MSH2 (heatmaps/). Calibrator (calibrators/final_all_platt.json) fit on 98 ClinVar variants in position fold 0 (TP53 + MSH2): slope 4.84, intercept -0.80. ClinVar AUC on those variants: 0.92 pooled (MSH2 0.94, TP53 0.98). In-protein setting, small samples, no baseline comparison yet. R175H scores 0.44 (the assay itself places it at the 29th percentile).
+| Labels (N) | LoRA | Frozen 150M + ridge | + conservation + ridge |
+|---|---|---|---|
+| 0 | 0.309 | n/a | n/a |
+| 10 | 0.483 ± 0.106 | 0.063 | 0.135 |
+| 50 | 0.584 ± 0.025 | 0.216 | 0.375 |
+| 100 | 0.577 ± 0.019 | 0.238 | 0.349 |
+| 500 | 0.646 ± 0.010 | 0.300 | 0.414 |
+
+Label-free baselines on the same variants: ESM-2 150M zero-shot 0.325, alignment log-odds 0.498. LoRA passes ESM zero-shot at about N=10 and alignment log-odds at about N=50. The 50-step curve (5 seeds) is a separate budget and is not merged with the above (N=10 to 500: 0.445, 0.536, 0.521, 0.540).
+
+**Uncertainty (did not work).** MC dropout on held-out TP53 fold 0 (10 passes): mean SD 0.056; Spearman(SD, absolute error) -0.062, Spearman(SD, rank error) -0.043 (p = 0.09). Bhoomika's 3-seed ensemble (held-out TP53): ensemble Spearman 0.371 (single seeds 0.347 / 0.352 / 0.318); spread vs error -0.03. The app therefore shows no confidence interval.
+
+**App scorer (`final_all`, 256-residue windows, 1 epoch, trained on all three proteins on a Mac).** Raw scores precomputed for every substitution (`heatmaps/`). Calibrator `calibrators/final_all_platt.json`: slope 4.84, intercept -0.80, fit on the 98 ClinVar variants in position fold 0 (TP53 + MSH2; 42 pathogenic), which `final_all` did not train on. PTEN is excluded because its fold-0 variants are all pathogenic.
+- ClinVar AUC on those 98 variants: pooled 0.920 (MSH2 0.937, TP53 0.976). Training-free alignment log-odds: pooled 0.882 (MSH2 0.884, TP53 0.979). The intervals overlap (approximate 95% interval for LoRA 0.86 to 0.98), and per protein LoRA is level with simple baselines, so this is not a demonstrated improvement.
+- The score is a relative impact score, not a clinical probability: calibration is poor across proteins (see `calibrators/README.md`).
+- Sanity check: R248W 0.992, E388D 0.001, D393Y 0.000, R175H 0.436. The assay places R175H at the 29th percentile (z = -0.57) and the model follows it, so R175H falls under the app's 0.5 cutoff.
 
 ## Caveats
-- The 50-step and 200-step columns are different adaptation budgets. Report them as separate curves, not one.
-- The 200-step setting was chosen after seeing the 50-step results, and there is no validation set at these N. Treat it as a fixed budget, not a tuned one.
-- One held-out protein (TP53), one test fold, 3 to 5 seeds.
-- The three assays measure different things (TP53 Nutlin fitness screen, PTEN activity, MSH2 cell fitness). Z-scoring within each assay does not make the scales equivalent, which may limit cross-protein transfer.
-- Not yet evaluated: ClinVar ROC-AUC, the other held-out proteins (PTEN, MSH2), ensembles and calibration.
+- All results are single-seed; the standard deviations above describe fold-to-fold or draw-to-draw variation, not seed variation (seed spread on held-out TP53 is about 0.03).
+- Protocols differ: held-out MSH2 had 2 epochs, held-out TP53 and PTEN 3, position folds 1. Held-out scores cover all variants of one protein; fold scores cover about 6,300 variants across three proteins, so the two are not paired on identical variants.
+- The learning curve is not like-for-like: LoRA starts from a model trained on about 14,700 labelled variants of the other proteins, while the ridge baselines see only the N target labels. A fairer control (ridge trained on the other proteins plus N target labels) has not been run.
+- The 200-step adaptation budget was chosen after seeing the 50-step results, and there is no validation set at these N. One protein, one test fold.
+- The three assays measure different things (TP53 Nutlin fitness screen, PTEN activity, MSH2 cell fitness), so part of the gap between proteins may reflect the assays and not protein novelty.
+- Windows: MSH2 (934 residues) is cropped to 510 (256 for `final_all`).
+- Not done: a seed ensemble of `final_all`, ClinVar evaluation of the held-out models, and a per-protein calibrator.
